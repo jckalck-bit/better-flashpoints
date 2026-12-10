@@ -20,7 +20,7 @@ function command(native,prefs,bonus,session,raw){
   const action=raw.trim().split(/\s+/).slice(1).join(" ").toLowerCase();
   if(!action||action==="status"){
     const ship=native("space/runtime").getSceneForSession(session)?.getShipEntityForSession(session);
-    return prefs.fleetScaling===false?"OBS fleet scaling is disabled in settings.":status(bonus(ship));
+    return prefs.fleetScaling!==true?"OBS fleet scaling is disabled in settings.":status(bonus(ship));
   }
   if(!["spawn","reset","update"].includes(action)) return "Usage: /obs status | /obs spawn | /obs reset | /obs update";
   if(!native("services/chat/commands/commandAccess").hasStaffDebugRole(session)) return "OBS spawn/reset/update require a staff/admin role.";

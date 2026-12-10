@@ -5,8 +5,8 @@ const stats={
  52966:{hp:1.30,repair:0,alpha:.75,cycle:12000,tracking:1,optimal:35000,ewar:['entitySensorDampen',20000,-30]},
  52967:{hp:.85,repair:0,alpha:1.10,cycle:12000,tracking:.6,optimal:75000}
 };
-let enabled=true;
-function configure(prefs){enabled=prefs.rebalancedDreads!==false;}
+let enabled=false;
+function configure(prefs){enabled=prefs.rebalancedDreads===true;}
 function nativeConfig(e){return e?.nativeNpc&&e.flashpointRole==='enemyDread'&&e.flashpointInstanceID?stats[e.typeID]:undefined;}
 function config(e){return enabled?nativeConfig(e):undefined;}
 function karura(e){return !!config(e)&&Number(e.typeID)===52965;}

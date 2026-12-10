@@ -1,8 +1,10 @@
 name: Publish stable mod
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/release.yml'
+      - 'release/Better-Flashpoints-0.1.1.zip.b64'
   workflow_dispatch:
 permissions:
   contents: write
@@ -11,26 +13,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Package launcher mod
+      - name: Verify exact release archive
         run: |
+          base64 -d release/Better-Flashpoints-0.1.1.zip.b64 > Better-Flashpoints-0.1.1.zip
+          echo 'e4f8b61ce49e249a4808172bde28f9c6bda2e7f1ca2b0ea0a43e9ee6f8a8ac28  Better-Flashpoints-0.1.1.zip' | sha256sum -c -
+          unzip -t Better-Flashpoints-0.1.1.zip
           python3 - <<'PY'
-          import json, pathlib, zipfile
-          manifest = json.loads(pathlib.Path('evejs-launcher.mod.json').read_text())
-          version = manifest['version']
-          assert version == '0.1.0'
-          name = manifest['updates']['asset'].replace('{version}', version)
-          with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
-              for p in sorted([*pathlib.Path('.').glob('*.cjs'), *pathlib.Path('client-companion').glob('*.py'), *map(pathlib.Path, ['README.txt','loader.js.disabled','preferences.json','evejs-launcher.mod.json'])]):
-                  z.write(p, str(p))
-          pathlib.Path(name.replace('.zip','.update.json')).write_text(json.dumps(dict(schemaVersion=1,id=manifest['id'],version=version,asset=name), indent=2)+'\n')
+          import json, zipfile, pathlib
+          name='Better-Flashpoints-0.1.1.zip'
+          with zipfile.ZipFile(name) as z:
+              m=json.loads(z.read('evejs-launcher.mod.json'))
+              p=json.loads(z.read('preferences.json'))
+              assert m['version']=='0.1.1'
+              assert all(p[f['id']] is False and f['default'] is False for f in m['settings']['fields'] if f['type']=='boolean')
+          pathlib.Path('Better-Flashpoints-0.1.1.update.json').write_text(json.dumps(dict(schemaVersion=1,id=m['id'],version=m['version'],asset=name),indent=2)+'\n')
           PY
-          unzip -t Better-Flashpoints-0.1.0.zip
-      - name: Publish stable release
+      - name: Publish replacement and remove superseded release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            echo 'Release already exists; refusing to overwrite it.'
-            exit 0
+          if ! gh release view v0.1.1 >/dev/null 2>&1; then
+            gh release create v0.1.1 Better-Flashpoints-0.1.1.zip Better-Flashpoints-0.1.1.update.json --target "$GITHUB_SHA" --title "Better Flashpoints 0.1.1 Stable" --notes "All nine toggles default OFF; saved preferences preserved. Missing flags default OFF; fully disabled configuration installs no runtime hooks. No balance changes." --latest
           fi
-          gh release create v0.1.0 Better-Flashpoints-0.1.0.zip Better-Flashpoints-0.1.0.update.json --target "${GITHUB_SHA}" --title "Better Flashpoints 0.1.0 Stable" --notes "Initial stable release promoted from beta 27. Fleet scaling for 5–15 pilots, Agency reset and update commands, NPC departure delays, and performance improvements. Compatible target: EveJS 261130.2." --latest
+          gh release view v0.1.1 --json assets,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .assets[].name' > /tmp/assets
+          grep -Fx Better-Flashpoints-0.1.1.zip /tmp/assets
+          grep -Fx Better-Flashpoints-0.1.1.update.json /tmp/assets
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            gh release delete v0.1.0 --cleanup-tag --yes
+          fi
+          gh release view v0.1.1 --json url,tagName,assets,isPrerelease,isDraft

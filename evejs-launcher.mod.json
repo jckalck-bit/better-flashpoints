@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "better-flashpoints",
   "displayName": "Better Flashpoints",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Independent Observatory Flashpoint combat, reward and smart spawn settings.",
   "kind": "loader",
   "supportedBackends": [
@@ -28,7 +28,7 @@
         "id": "enhancedNpcPopulation",
         "label": "Retail Flashpoints",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "enhancedNpcPopulation"
@@ -39,7 +39,7 @@
         "id": "triglavianFactionStanding",
         "label": "Triglavian Faction Standing",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "triglavianFactionStanding"
@@ -50,7 +50,7 @@
         "id": "fleetScaling",
         "label": "Fleet Size Scaling",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "fleetScaling"
@@ -61,7 +61,7 @@
         "id": "fleetRewardScaling",
         "label": "Fleet Reward Scaling",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "fleetRewardScaling"
@@ -72,7 +72,7 @@
         "id": "smartSpawn",
         "label": "Smart Spawn",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "smartSpawn"
@@ -83,7 +83,7 @@
         "id": "rebalancedDreads",
         "label": "Rebalanced Flashpoints",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "rebalancedDreads"
@@ -94,7 +94,7 @@
         "id": "lessAlpha",
         "label": "Less Alpha",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "lessAlpha"
@@ -133,7 +133,7 @@
         "id": "adminCommands",
         "label": "Admin Commands",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "adminCommands"
@@ -144,7 +144,7 @@
         "id": "verbose",
         "label": "Verbose Logging",
         "type": "boolean",
-        "default": true,
+        "default": false,
         "file": "options",
         "key": [
           "verbose"

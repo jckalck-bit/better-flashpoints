@@ -1,4 +1,4 @@
-Better Flashpoints 0.1.0 — stable
+Better Flashpoints 0.1.1 — stable
 Promoted from beta 27 without gameplay changes. Compatible target: EveJS 261130.2.
 
 Beta 27: Shared deadline scheduler, fleet/pocket cached scaling (5–15), event coalescing 500 ms and 10 s fallback, Agency reset/update, departure delays and bounded retries, topology and missile caching. Module charges unchanged. Live validation required.
@@ -14,7 +14,7 @@ Beta 22 (EveJS 261130.2)
 
 Beta 21 (EveJS 261130.2)
 - Rebalanced Dreads toggle: Revelation 65%, Karura 55%, Moros 75%, Naglfar 100% native raw volley; minimum cycles 12/12/12/15 seconds. HP 90/85/100/75%; no active local repairs when enabled. Less alpha remains independent (half volley and cycle).
-- All beta boolean defaults ON, including verbose and Less alpha. Existing saved settings may differ.
+- All nine boolean settings default OFF. Existing saved preferences are preserved by launcher updates. Missing boolean settings are treated as OFF. Numerical defaults are unchanged.
 - Raw volley targets assume retail-equivalent native damage; live validation required.
 - Existing NPC Show Info, buff icon and encounter migration issues remain pending.
 

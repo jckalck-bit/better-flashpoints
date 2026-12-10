@@ -9,8 +9,8 @@ const profileByType=new Map();for(const p of profiles){profileByType.set(p.dread
 const types=['em','thermal','kinetic','explosive'];
 const cache=new WeakMap();
 const approved={54017:{shield:[0,20,55,75],armor:[60,35,45,50]},54044:{shield:[35,50,60,55],armor:[45,50,70,10]},54070:{shield:[0,55,75,20],armor:[50,70,50,10]},54098:{shield:[55,50,35,50],armor:[80,50,25,10]}};
-let verbose=false, enabled=true, retail=true;
-function configure(prefs){verbose=prefs.verbose===true;enabled=prefs.rebalancedDreads!==false;retail=prefs.enhancedNpcPopulation!==false;}
+let verbose=false, enabled=false, retail=false;
+function configure(prefs){verbose=prefs.verbose===true;enabled=prefs.rebalancedDreads===true;retail=prefs.enhancedNpcPopulation===true;}
 const grid=r=>Math.round(r*20)/20;
 const resonance=x=>x==null||!Number.isFinite(Number(x))?1:Math.min(1,Math.max(1e-6,Number(x)));
 const ids={shield:[271,274,273,272],armor:[267,270,269,268]};
