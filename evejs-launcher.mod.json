@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 3,
+  "id": "better-flashpoints",
+  "displayName": "Better Flashpoints",
+  "version": "0.1.0",
+  "description": "Independent Observatory Flashpoint combat, reward and smart spawn settings.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "options",
+        "base": "mod",
+        "path": "preferences.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enhancedNpcPopulation",
+        "label": "Retail Flashpoints",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "enhancedNpcPopulation"
+        ],
+        "group": "Retail toggles"
+      },
+      {
+        "id": "triglavianFactionStanding",
+        "label": "Triglavian Faction Standing",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "triglavianFactionStanding"
+        ],
+        "group": "Retail toggles"
+      },
+      {
+        "id": "fleetScaling",
+        "label": "Fleet Size Scaling",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "fleetScaling"
+        ],
+        "group": "Scaling"
+      },
+      {
+        "id": "fleetRewardScaling",
+        "label": "Fleet Reward Scaling",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "fleetRewardScaling"
+        ],
+        "group": "Scaling"
+      },
+      {
+        "id": "smartSpawn",
+        "label": "Smart Spawn",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "smartSpawn"
+        ],
+        "group": "EveJS+"
+      },
+      {
+        "id": "rebalancedDreads",
+        "label": "Rebalanced Flashpoints",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "rebalancedDreads"
+        ],
+        "group": "EveJS+"
+      },
+      {
+        "id": "lessAlpha",
+        "label": "Less Alpha",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "lessAlpha"
+        ],
+        "group": "EveJS+"
+      },
+      {
+        "id": "populationMultiplier",
+        "label": "NPC Population Multiplier",
+        "type": "number",
+        "default": 1,
+        "file": "options",
+        "key": [
+          "populationMultiplier"
+        ],
+        "step": 0.01,
+        "minimum": 0.1,
+        "maximum": 5,
+        "group": "EveJS+"
+      },
+      {
+        "id": "rewardMultiplier",
+        "label": "OBS Reward Multiplier",
+        "type": "number",
+        "default": 1.0,
+        "file": "options",
+        "key": [
+          "rewardMultiplier"
+        ],
+        "step": 0.01,
+        "minimum": 0,
+        "maximum": 100,
+        "group": "EveJS+"
+      },
+      {
+        "id": "adminCommands",
+        "label": "Admin Commands",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "adminCommands"
+        ],
+        "group": "Admin"
+      },
+      {
+        "id": "verbose",
+        "label": "Verbose Logging",
+        "type": "boolean",
+        "default": true,
+        "file": "options",
+        "key": [
+          "verbose"
+        ],
+        "group": "Admin"
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "jckalck-bit/better-flashpoints",
+    "asset": "Better-Flashpoints-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "v",
+    "preserveFiles": [
+      "preferences.json"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "fleetScaling": true,
+  "fleetRewardScaling": true,
+  "smartSpawn": true,
+  "verbose": true,
+  "enhancedNpcPopulation": true,
+  "rewardMultiplier": 1,
+  "lessAlpha": true,
+  "rebalancedDreads": true,
+  "triglavianFactionStanding": true,
+  "populationMultiplier": 1,
+  "adminCommands": true
+}

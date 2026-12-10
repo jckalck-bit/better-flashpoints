@@ -1,0 +1,347 @@
+"use strict";
+const Module = require("module");
+const path = require("path");
+const fs = require("fs");
+const admin = require("./admin.cjs");
+const scaling = require("./scaling.cjs");
+const standingReward = require("./standingReward.cjs");
+const population = require("./population.cjs");
+const scheduler = require("./scheduler.cjs");
+const agency = require("./agency.cjs");
+const ewar = require("./ewar.cjs");
+const dreads = require("./dreads.cjs");
+const factionProfiles = require("./factionProfiles.cjs");
+const factionProfilePath = path.join(__dirname,"factionProfiles.cjs");
+const prefs = JSON.parse(fs.readFileSync(path.join(__dirname,"preferences.json"),"utf8"));
+factionProfiles.configure(prefs);
+dreads.configure(prefs);
+const singleton=Symbol.for("better-flashpoints.loader");
+if (!globalThis[singleton]) {
+  globalThis[singleton]=true;
+  const originalLoad = Module._load;
+  const wrapped = new WeakSet();
+  const log = message => { if (prefs.verbose === true) console.log("[Better Flashpoints]",message); };
+  const root = [process.cwd(),path.resolve(process.cwd(),".."),path.resolve(__dirname,"../..")].map(p=>path.join(p,"server","src")).find(p=>fs.existsSync(path.join(p,"services","observatoryFlashpoint","flashpointHooks.js"))) || (fs.existsSync(path.join(process.cwd(),"src/services/observatoryFlashpoint/flashpointHooks.js")) ? path.join(process.cwd(),"src") : null);
+  if (root) {
+    const native = p => require(path.join(root,p));
+    // Transform only the exact reviewed native reconciliation module, in memory.
+    // This preserves native scheduling, failure deadlines, persistence and receipts.
+    const rewardMultiplier=Math.max(0,Math.min(100,Math.round((Number.isFinite(Number(prefs.rewardMultiplier))?Number(prefs.rewardMultiplier):1)*100)/100));
+    const populationMultiplier=Math.max(.1,Math.min(5,Number(prefs.populationMultiplier ?? (.25/(Number(prefs.populationCostScale)||.25)))||1));
+    const costScale=.25/populationMultiplier;
+    // Intercept compilation rather than replacing the extension loader: other
+    // preload mods can install their own extension handlers.
+    const fixes=require("./fleetUtilities.cjs");
+    const changes = require("./npcDeparture.cjs");
+    changes.configure(bonus, native, log);
+    // Resolve the patch module before installing the compile hook: requiring it
+    // from inside that hook recursively compiles combatHooks.cjs itself.
+    const combatHooksPath = path.join(__dirname,"combatHooks.cjs");
+    const combatHooksPatch = require(combatHooksPath).patch;
+    if (typeof combatHooksPatch !== "function") throw new TypeError("Better Flashpoints: combatHooks patch export missing");
+    const previousCompile=Module.prototype._compile;
+    Module.prototype._compile=function(source,file){
+      const relative = path.relative(root,path.resolve(file));
+      if (relative === ".." || relative.startsWith(".."+path.sep) || path.isAbsolute(relative)) return previousCompile.call(this,source,file);
+      const rel=relative.replace(/\\/g,"/");
+      if(rel==="services/dungeon/dungeonInstanceCacheMgrService.js") if(prefs.enhancedNpcPopulation!==false) source=agency.patch(source);
+      if(rel==="network/tcp/handshake.js"){
+        const anchor='  return source.join("\\\\n");';
+        const names=[...(prefs.enhancedNpcPopulation!==false?["agency"]:[]),...(prefs.rebalancedDreads!==false?["npcinfo"]:[]),...(prefs.fleetScaling!==false?["buffs"]:[]),...(prefs.enhancedNpcPopulation!==false?["counter"]:[])];
+        const lines=names.flatMap(name=>{
+          const encoded=fs.readFileSync(path.join(__dirname,"client-companion/better_flashpoints_"+name+".py")).toString("base64");
+          return ["try:"," import base64, types", " _bf_mod = types.ModuleType('better_flashpoints_"+name+"')", " _bf_mod.__dict__['sm'] = sm", " exec compile(base64.b64decode('"+encoded+"'), '<better-flashpoints>', 'exec') in _bf_mod.__dict__", " _bf_mod.start("+(prefs.verbose===true?"True":"False")+")", "except:", " import traceback", " "+(prefs.verbose===true?"traceback.print_exc()":"pass")];
+        });
+        if(source.includes(anchor)) source=source.replace(anchor,'  source.push(...'+JSON.stringify(lines)+');\n'+anchor);
+        else log("Unsupported login initializer; tooltip delivery unavailable");
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointUniverse.js" && prefs.smartSpawn===true) source=scaling.transformUniverse(source,path.join(__dirname,"scaling.cjs"));
+      if(rel==="space/modules/hostileModuleRuntime.js" && (prefs.fleetScaling!==false||prefs.rebalancedDreads!==false)){
+        if(prefs.fleetScaling!==false)source=changes.patchHostile(source, path.join(__dirname,"npcDeparture.cjs"));
+        const anchor="  const rawDurationMs = durationResolution.value;";
+        if(!source.includes(anchor)) throw Error("OBS dread EWAR anchor missing");
+        source=source.replace(anchor,"  require("+JSON.stringify(path.join(__dirname,"dreads.cjs"))+").activation(entity,moduleItem,moduleAttributes,definition,effectRecord,durationResolution,rangeResolution,falloffResolution,dischargeResolution);\n"+anchor);
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointRuntime.js" && prefs.enhancedNpcPopulation!==false){
+        source=source.replace('distance(entity.position, point) <= (config(instance).pocketRadiusMeters || 60000)','distance(entity.position, anchor(instance,root)) <= 250000');
+
+        source=source.replace('require("./flashpointUniverse").reconcile({ nowMs, excludeSystemID: instance.solarSystemID });', `require("./flashpointUniverse").reconcile({ nowMs, excludeSystemID: instance.solarSystemID });
+    if (state.phase === "completed" && latest.lifecycleState !== state.phase) require("../exploration/scanMgrService").notifyAnomalyDeltaForSystem(instance.solarSystemID,{scene,refresh:false});`);
+        source=source.replace('if (lobby.length && lobby.every(slot => slot.status === "dead")) {','if (state.populationGateCleared || (lobby.length && lobby.every(slot => slot.status === "dead"))) {');
+        if(prefs.enhancedNpcPopulation!==false){
+          source=source.replace("const point = slot.position || add(room, offset);", "const destination = add(room, offset); const point = slot.warpIngress && !slot.warpArrived ? add(destination,{x:149597870700,y:0,z:0}) : slot.position || destination;");
+          source=source.replace("npc.scheduleNpcController(entity.itemID, 0);", `if(slot.roomKey===config(instance).roomKey) require(${JSON.stringify(path.join(__dirname,"fleetUtilities.cjs"))}).home(controller,room); if (!slot.warpIngress || slot.warpArrived) npc.scheduleNpcController(entity.itemID, 0);`);
+          source=source.replace("if (slot.position) entity.position = clone(slot.position);", "if (slot.position && (!slot.warpIngress || slot.warpArrived)) entity.position = clone(slot.position);");
+          source=source.replace("scene.broadcastAddBalls?.([entity]);", `if (slot.warpIngress && !slot.warpArrived) {
+            if(slot.key==="enemy-dread" && !slot.bfDreadSide) {
+              const obs=all(scene,instance).find(e=>e.flashpointRole==="observatory");
+              const centerPoint=obs?.position || center(instance,root);
+              const obsType=require("../inventory/itemTypeRegistry").resolveItemByTypeID(config(instance).structures.observatory.typeID);
+              slot.bfDreadSide ??= instance.instanceID % 2 ? 1 : -1;
+              slot.positionOffset=require(${JSON.stringify(path.join(__dirname,"fleetUtilities.cjs"))}).dreadOffset(room,centerPoint,Math.max(Number(obs?.radius)||0,Number(obsType?.radius)||0),Number(entity.radius)||0,slot.bfDreadSide);
+            }
+            const result = require("../../space/npc/npcRuntime").warpToPoint(entity.itemID, add(room, slot.positionOffset || offset), {stopDistance:0,ignoreWarpDisruptionField:true,preserveDungeonContext:true,scheduleWake:false});
+            if (!result.success) { remove(scene,entity); throw new Error("FLASHPOINT_WARP_FAILED:"+result.errorMsg); }
+            entity.bfWarpRequested = true;
+            entity.bfIngressRetryAtMs=scene.getCurrentSimTimeMs()+Math.max(15000,(result.data?.ingressCompleteAtMs||0)-scene.getCurrentSimTimeMs()+5000);
+            require("../../space/npc/npcService").pauseNpcController(entity.itemID,"flashpoint-ingress");
+
+          } else scene.broadcastAddBalls?.([entity]);`);
+          source=source.replace("entity ||= spawnActor(scene, instance, root, slot, state);", `if (slot.spawnAfterMs != null && (sceneClocks.get(scene) ?? Date.now()) < slot.spawnAfterMs) continue;
+          entity ||= spawnActor(scene, instance, root, slot, state);
+          if (entity.nativeNpc && slot.roomKey===config(instance).roomKey) {
+            const controller=require("../../space/npc/npcRegistry").getControllerByEntityID(entity.itemID);
+            require(${JSON.stringify(path.join(__dirname,"fleetUtilities.cjs"))}).home(controller,anchor(instance,root,slot.roomKey));
+          }
+          if (slot.warpIngress && !slot.warpArrived) {
+            const destination = add(anchor(instance,root,slot.roomKey),slot.positionOffset);
+            if (!require("../../space/destiny/simulation/warpPhase").isEntityInActiveWarp(entity) && !scene.hasQueuedWarpOrder?.(entity) && entity.mode !== "WARP" && Math.hypot(entity.position.x-destination.x,entity.position.y-destination.y,entity.position.z-destination.z)<5000) {
+              slot.warpArrived=true;
+              require("../../space/npc/npcService").activateNpcController(entity.itemID, scene.getCurrentSimTimeMs());
+              if(slot.key==="enemy-dread") state.wave3AtMs ??= (sceneClocks.get(scene) ?? Date.now())+10000;
+            } else if (!require("../../space/destiny/simulation/warpPhase").isEntityInActiveWarp(entity) && !scene.hasQueuedWarpOrder?.(entity) && entity.mode !== "WARP" && scene.getCurrentSimTimeMs()>=(entity.bfIngressRetryAtMs||0)) {
+              const result=require("../../space/npc/npcRuntime").warpToPoint(entity.itemID,destination,{stopDistance:0,ignoreWarpDisruptionField:true,preserveDungeonContext:true,scheduleWake:false});
+              entity.bfIngressRetryAtMs=scene.getCurrentSimTimeMs()+Math.max(15000,(result.data?.ingressCompleteAtMs||0)-scene.getCurrentSimTimeMs()+5000);
+            }
+          }
+          if(slot.key==="enemy-dread" && slot.warpArrived) {
+            entity.bfCombatRoomKey=slot.roomKey;
+            require(${JSON.stringify(path.join(__dirname,"dreadTargeting.cjs"))}).engage(scene,entity,anchor(instance,root,slot.roomKey),playerShips(scene,instance,root),require("../../space/npc/npcService"),require("../../space/npc/npcRegistry"),${prefs.verbose===true});
+          }`);
+        }
+        source=changes.patchRuntime(source.replace(/\r\n/g,"\n"),path.join(__dirname,"npcDeparture.cjs"));
+        source=source.replace('function applySiege(scene, instance, state, nowMs) {', `function applySiege(scene, instance, state, nowMs) {
+          if(state.population?.version===11 && !model.terminal(state)) {
+            const serial=state.population.entranceActive;
+            const retired=Object.values(state.slots).filter(r=>r.status==="dead" && (r.key.startsWith("lobby:lobby:")||r.key.startsWith("lobby-friendly:friendly:")) && !r.key.startsWith("lobby:lobby:"+serial+":") && !r.key.startsWith("lobby-friendly:friendly:"+serial+":"));
+            if(retired.length){const live=new Set(all(scene,instance).map(e=>e.flashpointKey));for(const r of retired)if(!live.has(r.key))delete state.slots[r.key];}
+          }`);
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointRuntime.js" && prefs.smartSpawn===true){
+        source=source.replace('let state = clone(ensureState(instance, nowMs));', `let state = clone(ensureState(instance, nowMs));
+  if (!state.bfVisitedAtMs && [...scene.dynamicEntities.values()].some(e=>e.session && !e.nativeNpc && e.kind==="ship" && (Number(e.dungeonCurrentInstanceID)===Number(instance.instanceID) || (e.position && root.position && distance(e.position,root.position)<=250000)))) state.bfVisitedAtMs=nowMs;`);
+      }
+      if(rel==="space/npc/capitals/capitalNpcTargeting.js" && prefs.enhancedNpcPopulation!==false){
+        const anchor='if (entity.bubbleID && candidate.bubbleID && entity.bubbleID !== candidate.bubbleID) {';
+        if(source.split(anchor).length!==2)throw Error("Better Flashpoints capital targeting anchor missing");
+        source=source.replace(anchor,`if (entity.flashpointRole === "enemyDread" && !(candidate.session &&
+            Number(candidate.dungeonCurrentInstanceID) === Number(entity.flashpointInstanceID) &&
+            candidate.dungeonCurrentRoomKey === entity.bfCombatRoomKey &&
+            require(${JSON.stringify(path.join(__dirname,"dreadTargeting.cjs"))}).withinHome(controller,candidate))) return false;
+        if (entity.bubbleID && candidate.bubbleID && entity.bubbleID !== candidate.bubbleID &&
+          !(entity.flashpointRole === "enemyDread" && candidate.session &&
+            Number(candidate.dungeonCurrentInstanceID) === Number(entity.flashpointInstanceID) &&
+            candidate.dungeonCurrentRoomKey === entity.bfCombatRoomKey &&
+            require(${JSON.stringify(path.join(__dirname,"dreadTargeting.cjs"))}).withinHome(controller,candidate))) {`);
+      }
+      if(rel==="space/npc/npcBehaviorLoop.js" && prefs.verbose===true){
+        source=source.replace(/\r\n/g,"\n").replace('  if (!desiredTarget) {\n    logNpcIdleAcquisitionDiagnostics', `  if(entity.flashpointRole === "enemyDread" && now-(controller.bfLastTargetDiagnosticMs||-10000)>=10000){
+    controller.bfLastTargetDiagnosticMs=now;
+    const players=[...scene.dynamicEntities.values()].filter(p=>p.session && p.kind==="ship" && Number(p.dungeonCurrentInstanceID)===Number(entity.flashpointInstanceID)).map(p=>({id:p.itemID,distance:Math.round(getSurfaceDistance(entity,p)),scope:isTargetWithinEntityVisibilityScope(entity,p),valid:isValidCombatTarget(entity,p,{allowPodKill:false})}));
+    console.log("[Better Flashpoints] dread native acquisition",entity.itemID,desiredTarget?.itemID||0,players);
+  }
+  if (!desiredTarget) {
+    logNpcIdleAcquisitionDiagnostics`);
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointModel.js"){
+        source=source.replace("module.exports = { initial,", "module.exports = { startDread, initial,");
+
+      }
+      if(prefs.enhancedNpcPopulation!==false && rel==="services/exploration/signatures/providers/sceneAnomalySiteProvider.js"){
+        source=source.replace('entity.signalTrackerStaticSite !== true &&', `entity.signalTrackerStaticSite !== true &&
+      !(entity.signalTrackerSiteTemplateID === "evejs:observatory-flashpoint" && ["completed","failed","despawned"].includes(require("../../../dungeon/dungeonRuntime").getInstanceRef(Number(entity.dungeonSiteInstanceID))?.lifecycleState)) &&`);
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointClient.js" && prefs.enhancedNpcPopulation!==false){
+        source=source.replace("const result = {", "const result = { bf_guard_target: state.population?.version===11 && state.phase===\"guards\" ? state.guardPointTarget : 0, bf_guard_points: state.guardKillPoints || 0,");
+        source=source.replace("return guards.length && guards.every", "return state.populationGateCleared || guards.length && guards.every");
+      }
+      if(rel==="services/observatoryFlashpoint/flashpointRewards.js"){
+        source=standingReward.patch(source,prefs.triglavianFactionStanding!==false);
+        source=source.replace("quantity: 250 }","quantity: Math.round(250 * "+rewardMultiplier+") }");
+        if(rewardMultiplier===0)source=source.replace("loot: [{ itemType: 86216, quantity: Math.round(250 * 0) }]","loot: []");
+      }
+      if(prefs.enhancedNpcPopulation!==false && rel==="services/dungeon/keeperService.js"){
+        source=source.replace(/\r\n/g,"\n").replace("nowMs,\n    destinationRoomKey,\n  });\n\n  if (destinationRoomKey", "nowMs,\n    destinationRoomKey,\n    ...(instance.templateID === \"evejs:observatory-flashpoint\" ? { state: \"unlocked\" } : {}),\n  });\n\n  if (destinationRoomKey");
+      }
+      if(prefs.enhancedNpcPopulation!==false && rel==="space/runtime/scene/visibility.js"){
+        source=source.replace('return Boolean(entity && entity.dungeonServerOnlyAnchor !== true);', 'return Boolean(entity && entity.dungeonServerOnlyAnchor !== true && !(entity.kind === "siteObjectiveMarker" && require("../../../services/dungeon/dungeonRuntime").getInstanceRef(Number(entity.dungeonSiteInstanceID))?.templateID === "evejs:observatory-flashpoint"));');
+      }
+      if(prefs.enhancedNpcPopulation!==false && rel==="services/dungeon/dungeonUniverseSiteService.js"){
+        try {source=admin.patchGate(source);
+          source=source.replace("function buildObjectiveEntities(instance, siteEntity, template, populationHints = null) {", "function buildObjectiveEntities(instance, siteEntity, template, populationHints = null) {\n  if(instance.templateID === \"evejs:observatory-flashpoint\") return [];");
+          source=source.replace('  const nativeEntry = resolveNativeVanguardEntryPresentation(instance, template);', `  if (instance.templateID === "evejs:observatory-flashpoint" && !["completed","failed","despawned"].includes(instance.lifecycleState)) {
+    entity.isGlobal = true;
+    entity.staticVisibilityScope = "system";
+    entity.typeID = 10645;
+    entity.groupID = 310;
+    entity.categoryID = 2;
+    entity.graphicID = 1211;
+    entity.radius = 1;
+    entity.itemName = entity.slimName = "Observatory Flashpoint";
+  }
+  const nativeEntry = resolveNativeVanguardEntryPresentation(instance, template);`);
+          source=source.replace('if (["tale-slot", "tale-final"].includes(previous.metadata?.incursionAdmission?.placement)) {', 'if (previous.templateID === "evejs:observatory-flashpoint" || ["tale-slot", "tale-final"].includes(previous.metadata?.incursionAdmission?.placement)) {');
+          source=changes.patchCleanup(source,path.join(__dirname,"npcDeparture.cjs"));
+          log("Gate builder and entry beacon installed");}
+        catch(error){log("Gate patch failed: "+error.message);throw error;}
+      }
+      source=combatHooksPatch(source,rel,combatHooksPath,prefs);
+      if(prefs.enhancedNpcPopulation!==false) source=ewar.patch(source,rel,path.join(__dirname,"ewar.cjs"));
+      source=factionProfiles.patch(source,rel,factionProfilePath);
+      return previousCompile.call(this,source,file);
+    };
+    let rewardInitialized=false, announced=false;
+    function announce(){if(!announced){announced=true;log("Enabled pid="+process.pid+" entry="+(process.argv[1]||""));}}
+    const observed=new Map(), results=new WeakMap();
+    const fleetRuntime=()=>native("services/fleets/fleetRuntime");
+    const sessions=()=>native("services/chat/sessionRegistry");
+    const runtime=()=>native("space/runtime");
+    const keyFor=ship=>{const f=fleetRuntime().getFleetForCharacter(char(ship));return f&&ship?.dungeonCurrentInstanceID ? f.fleetID+":"+ship.dungeonCurrentInstanceID : null;};
+    function dirty(){if(prefs.fleetScaling===false||!observed.size)return; if(!dirtyPending){dirtyPending=true;scheduler.schedule("fleet-event",Date.now()+500,()=>{dirtyPending=false;feedback();});}}
+    let dirtyPending=false;
+    function observe(scene,instance){
+      if(prefs.fleetScaling===false)return;
+      const id=Number(instance.instanceID), prev=observed.get(id);
+      const terminal=["completed","failed","despawned"].includes(instance.lifecycleState)||["completed","failed"].includes(instance.spawnState?.observatoryFlashpoint?.phase);
+      const ships=terminal?[]:[...scene.dynamicEntities.values()].filter(e=>e.session&&!e.nativeNpc&&e.kind==="ship"&&Number(e.dungeonCurrentInstanceID)===id);
+      const signature=ships.map(e=>[char(e),e.itemID,e.dungeonCurrentRoomKey,keyFor(e),eligibleShip(e,scene,instance)].join(":")).sort().join("|");
+      if(ships.length)observed.set(id,{scene,instance,ships,signature});else observed.delete(id);
+      if(signature!==(prev?.signature||"")) {if(!observed.size&&prev){observed.set(id,{scene,instance,ships:[],signature:""});}dirty();}
+    }
+
+    const neutral = Object.freeze({mult:1,app:0});
+    const char = e => Number(e?.session?.characterID || e?.session?.charid || 0);
+    const warp = e => native("space/destiny/simulation/warpPhase").isEntityInActiveWarp(e);
+    const fleetBonuses=Array.from({length:16},(_,n)=>Object.freeze(n>=5?{mult:15/n,app:Math.min(.30,(15-n)*.03),count:n}:{...neutral,count:n}));
+    function eligibleShip(ship,scene,instance){
+      if(!instance||instance.templateID!=="evejs:observatory-flashpoint"||["completed","failed","despawned"].includes(instance.lifecycleState)||["completed","failed"].includes(instance.spawnState?.observatoryFlashpoint?.phase))return false;
+      const policy=instance.spawnState?.observatoryFlashpoint?.policy||native("services/observatoryFlashpoint/flashpointCatalog").CONFIG;
+      const base=scene.getEntityByID(Number(instance.metadata?.siteID))?.position||instance.position;
+      return !!base&&char(ship)>0&&fixes.eligible(ship,Number(instance.instanceID),policy,base,e=>warp(e)||String(e?.mode).toUpperCase()==="WARP");
+    }
+    function bonus(source){
+      if(prefs.fleetScaling===false||!source||source.nativeNpc)return neutral;
+      let ship=source;
+      if(source.kind==="drone"){
+        const session=sessions().findSessionByCharacterID(Number(source.controllerOwnerID||source.ownerID));
+        ship=runtime().getSceneForSession(session)?.getEntityByID(Number(source.controllerID));
+        if(!ship||warp(source)||Math.hypot(source.position.x-ship.position.x,source.position.y-ship.position.y,source.position.z-ship.position.z)>250000)return neutral;
+      }
+      if(ship.kind!=="ship"||!ship.dungeonCurrentInstanceID)return neutral;
+      const b=results.get(ship);
+      if(!b)return neutral;
+      const instance=native("services/dungeon/dungeonRuntime").getInstanceRef(b.instance);
+      if(!instance||["completed","failed","despawned"].includes(instance.lifecycleState))return neutral;
+      return b&&b.instance===Number(ship.dungeonCurrentInstanceID)?b.bonus:neutral;
+    }
+    const last=new Map();
+    function feedback(){
+      scheduler.cancel("fleet-fallback");
+      try {
+      const next=new Map(), pilots=new Map();
+      for(const [id,o] of observed){
+        const instance=native("services/dungeon/dungeonRuntime").getInstanceRef(id);
+        if(!instance||["completed","failed","despawned"].includes(instance.lifecycleState)){observed.delete(id);continue;}
+        const live=o.ships.filter(e=>sessions().findSessionByCharacterID(char(e))===e.session&&runtime().getSceneForSession(e.session)===o.scene&&o.scene.getEntityByID(Number(e.itemID))===e&&Number(e.dungeonCurrentInstanceID)===id);
+        if(!live.length){observed.delete(id);continue;}
+        for(const ship of live){
+          pilots.set(ship,neutral);
+          const key=keyFor(ship);if(!key||!eligibleShip(ship,o.scene,instance))continue;
+          if(!next.has(key))next.set(key,[]);
+          next.get(key).push(ship);
+        }
+      }
+      for(const [key,ships] of next){
+        const n=ships.length,b=fleetBonuses[n]||{...neutral,count:n};
+        for(const ship of ships)pilots.set(ship,b);
+      }
+      for(const ship of last.keys())if(!pilots.has(ship))pilots.set(ship,neutral);
+      for(const [ship,b] of pilots)results.set(ship,{instance:Number(ship.dungeonCurrentInstanceID),bonus:b});
+      for(const [ship,b] of pilots){
+        const session=ship.session, scene=session&&runtime().getSceneForSession(session);
+        const key=b.mult>1?String(b.count)+":"+ship.itemID+":"+ship.dungeonCurrentInstanceID:"inactive";
+        if(key===last.get(ship)||(!last.has(ship)&&key==="inactive"))continue;
+        if(scene&&scene.getShipEntityForSession(session)===ship){
+          scene.refreshShipEntityDerivedState?.(ship,{session,broadcast:true,notifyGenericModuleAttributes:true});
+          if(!native("space/runtime/commandBurst").notifyCommandBurstDbuffStateToSession(scene,session,ship,null,{force:true}))continue;
+          const message=admin.status(b);
+          session.sendNotification?.("OnRemoteMessage","clientID",["CustomNotify",{type:"dict",entries:[["notify",{type:"wstring",value:message}]]}]);
+          if(prefs.verbose===true)log(message+" character="+char(ship));
+        }
+        if(key==="inactive")last.delete(ship);else last.set(ship,key);
+      }
+      } finally { if(observed.size||last.size)scheduler.schedule("fleet-fallback",Date.now()+10000,()=>{try{feedback();}catch(e){log(e.message);}}); }
+    }
+    function wrap(obj,key,fn){const previous=obj[key]; if(typeof previous==="function") obj[key]=function(...args){return fn.call(this,previous,args);};}
+    function hook(file,obj){
+      if(!obj || typeof obj!=="object" || wrapped.has(obj)) return;
+      const rel=path.relative(root,file).replace(/\\/g,"/");
+      if(rel==="services/observatoryFlashpoint/flashpointModel.js"){
+        if(prefs.enhancedNpcPopulation!==false) population.install(obj,costScale);
+      } else if(rel==="services/observatoryFlashpoint/flashpointHooks.js"){
+        if(prefs.enhancedNpcPopulation!==false) wrap(obj,"gateClaim",function(old,args){if(args[0]?.templateID==="evejs:observatory-flashpoint")return;return old.apply(this,args);});
+        if(prefs.fleetScaling!==false) wrap(obj,"releaseScene",function(old,args){const result=old.apply(this,args);for(const [id,o] of observed)if(o.scene===args[0]){observed.delete(id);};if(last.size){scheduler.schedule("fleet-event",Date.now()+500,()=>{dirtyPending=false;feedback();});}return result;});
+        if(prefs.fleetScaling!==false) wrap(obj,"tick",function(old,args){const result=old.apply(this,args);if(args[1]?.templateID==="evejs:observatory-flashpoint")observe(args[0],native("services/dungeon/dungeonRuntime").getInstanceRef(args[1].instanceID)||args[1]);return result;});
+        if(prefs.fleetScaling!==false) wrap(obj,"damageMultiplier",function(old,args){return old.apply(this,args)*bonus(args[0]).mult;});
+        if(prefs.fleetScaling!==false) wrap(obj,"mergeClientDbuffState",function(old,args){
+          const entries=old.apply(this,args), b=bonus(args[0]);
+          if(b.mult<=1||args[0]?.kind!=="ship")return entries;
+          return fixes.hud(entries,b);
+        });
+      } else if(rel==="services/fleets/fleetRuntime.js"||rel==="services/chat/sessionRegistry.js"){
+        if(prefs.fleetScaling!==false)for(const name of (rel.includes("fleetRuntime")?["acceptInvite","leaveFleet","forceLeaveFleet","kickMember","makeLeader","disbandFleet","handleSessionDisconnected","reconnectCharacter","initFleet"]:["register","unregister","indexCharacterSession","deindexCharacterSession"]))wrap(obj,name,function(old,args){const r=old.apply(this,args);dirty();return r;});
+      } else if(rel==="services/chat/chatCommands.js" && prefs.adminCommands!==false){
+        for(const name of ["executeChatCommand","executeClientChatCommand"]) wrap(obj,name,function(old,args){
+          if(!/^\/obs(?:\s|$)/i.test(String(args[1]||"").trim())) return old.apply(this,args);
+          let message;
+          try {message=admin.command(native,prefs,bonus,args[0],args[1]);} catch(error){log(error.stack);message="OBS command failed: "+error.message;}
+          return native("services/chat/commands/commandReplies").handledResult(args[2],args[0],args[3],message);
+        });
+      } else if(rel==="space/modules/localCycleRuntime.js"){
+        wrap(obj,"executeLocalCycle",function(old,args){
+          const p=args[0], state=p?.effectState?.localCycleResolvedState;
+          if(dreads.config(p?.entity) && ["armorRepair","fueledArmorRepair","shieldBoosting","fueledShieldBoosting","structureRepair"].includes(state?.effectName)) return {matched:true,success:false,stopReason:"localCycle"};
+          if(!state) return old.apply(this,args);
+          const key=["armorRepair","fueledArmorRepair"].includes(state.effectName)?"armorRepairAmount":["shieldBoosting","fueledShieldBoosting"].includes(state.effectName)?"shieldBoostAmount":null;
+          if(!key) return old.apply(this,args);
+          const mult=bonus(p?.entity).mult;if(mult===1)return old.apply(this,args);
+          const original=state[key]; state[key]=original*mult;
+          try{return old.apply(this,args);}finally{state[key]=original;}
+        });
+      } else if(rel==="space/modules/assistanceModuleRuntime.js" && prefs.fleetScaling!==false){
+        wrap(obj,"executeAssistanceModuleCycle",function(old,args){
+          const p=args[0], state=p?.effectState;
+          const key=state?.assistanceFamily==="remoteArmor"?"assistanceArmorRepairAmount":state?.assistanceFamily==="remoteShield"?"assistanceShieldBonusAmount":state?.assistanceFamily==="remoteCapacitor"?"assistancePowerTransferAmount":null;
+          if(!key) return old.apply(this,args);
+          const b=bonus(p?.entity);if(b.mult===1)return old.apply(this,args);
+          const original=state[key]; state[key]=original*b.mult;
+          try{return old.apply(this,args);}finally{state[key]=original;}
+        });
+      } else if(rel==="space/combat/laserTurrets.js" && prefs.fleetScaling!==false){
+        for(const method of ["resolveTurretShot","resolveLaserTurretShot"]) wrap(obj,method,function(old,args){const p=args[0],b=bonus(p?.attackerEntity);if(b.app && p.weaponSnapshot) args[0]={...p,weaponSnapshot:{...p.weaponSnapshot,trackingSpeed:p.weaponSnapshot.trackingSpeed*(1+b.app)}};return old.apply(this,args);});
+        wrap(obj,"resolveTurretVolley",function(old,args){
+          const p=args[0],b=bonus(p?.attackerEntity);
+          if(b.app&&Array.isArray(p.weaponSnapshots))args[0]={...p,weaponSnapshots:p.weaponSnapshots.map(s=>({...s,trackingSpeed:s.trackingSpeed*(1+b.app)}))};
+          return old.apply(this,args);
+        });
+      } else if(rel==="space/runtime/missileEntity.js" && prefs.fleetScaling!==false){
+        wrap(obj,"buildMissileDynamicEntity",function(old,args){const b=bonus(args[0]),s=args[2];if(b.app && s) args[2]={...s,explosionVelocity:s.explosionVelocity*(1+b.app),explosionRadius:s.explosionRadius*(1-b.app)};return old.apply(this,args);});
+      } else return;
+      wrapped.add(obj);log("Attached "+rel);
+    }
+    Module._load=function(request,parent,isMain){
+      const result=originalLoad.apply(this,arguments);
+      if(typeof request==="string" && /(?:flashpointRewardPolicy\.json|runtime(?:\/index)?(?:\.js)?)$/.test(request)){
+        const file=Module._resolveFilename(request,parent,isMain);
+        const rel=path.relative(root,file).replace(/\\/g,"/");
+        if(rel==="services/observatoryFlashpoint/flashpointRewardPolicy.json" && !rewardInitialized){rewardInitialized=true;if(prefs.fleetRewardScaling!==false)scaling.scaleRewards(result);result.iskByPlayerCount=result.iskByPlayerCount.map(x=>Math.round(x*rewardMultiplier));announce();}
+        if(rel==="space/runtime/index.js" || rel==="space/runtime.js"){announce();}
+      }
+      if(typeof request==="string" && /(?:flashpointHooks|flashpointModel|fleetRuntime|sessionRegistry|chatCommands|laserTurrets|missileEntity|localCycleRuntime|assistanceModuleRuntime)(?:\.js)?$/.test(request)){
+        const file=Module._resolveFilename(request,parent,isMain);
+        hook(file,result);
+      }
+      return result;
+    };
+  } else log("Unsupported server root; inactive");
+}
