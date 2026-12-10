@@ -76,7 +76,7 @@ Beta 12 changes (EveJS 261130.2)
 - Public entry anchor uses native Celestial Beacon presentation (10645), scanner metadata retained.
 - Restart all clients and reset sites to test. Live rendering and movement not verified.
 
-Better Flashpoints 0.1.0-beta11 — EveJS 261130.2
+Historical beta 11 changelog — EveJS 261130.2
 Install as a launcher loader mod; disable/remove previous Better Flashpoints versions and restart.
 Use /obs reset with no pilots inside or near active sites to replace old fixed-wave encounters.
 Settings: Enable, Fleet scaling, Fleet Reward Scaling, Smart spawn, Enhanced NPC Population,

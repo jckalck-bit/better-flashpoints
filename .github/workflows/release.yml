@@ -28,7 +28,7 @@ jobs:
               assert all(p[f['id']] is False and f['default'] is False for f in m['settings']['fields'] if f['type']=='boolean')
           pathlib.Path('Better-Flashpoints-0.1.1.update.json').write_text(json.dumps(dict(schemaVersion=1,id=m['id'],version=m['version'],asset=name),indent=2)+'\n')
           PY
-      - name: Publish replacement and remove superseded release
+      - name: Publish and verify stable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -38,7 +38,6 @@ jobs:
           gh release view v0.1.1 --json assets,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .assets[].name' > /tmp/assets
           grep -Fx Better-Flashpoints-0.1.1.zip /tmp/assets
           grep -Fx Better-Flashpoints-0.1.1.update.json /tmp/assets
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release delete v0.1.0 --cleanup-tag --yes
-          fi
           gh release view v0.1.1 --json url,tagName,assets,isPrerelease,isDraft
+          gh release list --limit 100 --json tagName,isDraft,isPrerelease,isLatest
+          git ls-remote --tags origin
